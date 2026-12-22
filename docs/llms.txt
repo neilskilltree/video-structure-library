@@ -6,8 +6,9 @@
 
 ## 給 AI 讀的檔案
 
-- [AGENT.md](https://neilskilltree.github.io/video-structure-library/AGENT.md)：工作流程
-- [cards.json](https://neilskilltree.github.io/video-structure-library/cards.json)：全部正式卡片的完整內容（一句指令、系統規則、骨架步驟）
+- [AGENT.md](https://neilskilltree.github.io/video-structure-library/AGENT.md)：工作流程和選卡規則
+- [cards.json](https://neilskilltree.github.io/video-structure-library/cards.json)：全部正式卡片的完整內容，包含適用條件、需要的素材、手法、卡片之間的關係和證據
+- [combos.json](https://neilskilltree.github.io/video-structure-library/combos.json)：從同一支影片拆出來的原片組合
 
 ## 目前庫存
 
@@ -18,12 +19,21 @@
 - 結尾：5 張（回到起點，換一個意思、今晚就能做的清單，再一句話抬高觀眾、看似解決，再補一個還沒解決的部分、有人要回答時先切斷、承認結局不完美，再肯定過程）
 - 風格：3 張（靜態圖加上拖、縮、平移、短字幕與關鍵字卡、同一個場景、固定的顏色分工、每幾秒一個小變化）
 
+## 原片組合
+
+這些卡在同一支影片裡一起出現過，是庫裡唯一實際被一起用過的搭配。
+
+- C01：S13 + S01 + E01 + E02（開場故事分次兌現，段內問題接力，回到起點後給行動清單；證據：有數據）
+- C02：H08 + S01 + E03（先丟矛盾，問題接力，看似解決再補未解；證據：單支未驗證）
+- C03：H09 + S10 + E04（看得見的事件開場，觀眾先知道秘密，回答前切斷；證據：單支未驗證）
+- C04：H10 + S12 + S11 + E01 + E05（怪請求開場，困在同一天，回憶物轉折，兌現請求，遺憾收尾；證據：單支未驗證）
+
 ## 工作流程（摘要）
 
-1. 先讀 https://neilskilltree.github.io/video-structure-library/cards.json
-2. 分析使用者貼的想法、文案或腳本（可能是口述轉文字，可能很雜），判斷它是什麼類型、大概多長
-3. 依類型和長短標籤篩選，組出三組「開頭＋中段＋結尾」搭配，每組說明為什麼適合；若某類還沒有卡，要誠實說明，不要編造
-4. 讓使用者選一組
-5. 把選定的卡片內容和使用者的想法交給下一步。輸出格式由使用者決定，不要預設
+1. 先讀 https://neilskilltree.github.io/video-structure-library/cards.json 和 https://neilskilltree.github.io/video-structure-library/combos.json
+2. 分析使用者貼的想法、文案或腳本，判斷類型、長短、形式，以及他手上有哪些素材
+3. 用類型、長短、形式篩卡，再用「什麼時候不要用」和「需要的素材」刪掉不適合的
+4. 組出三組搭配：先看有沒有適合的原片組合，再照卡片關係自己組；每組說明為什麼適合、證據多強
+5. 讓使用者選一組，再把選定卡片的完整內容和使用者的想法交給下一步。輸出格式由使用者決定
 
 只能判斷骨架適不適合，不得保證流量或成效。
