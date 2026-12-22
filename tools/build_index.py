@@ -9,10 +9,13 @@
 會更新：
   - INDEX.md
   - docs/cards.json      （正式卡完整內容）
+  - docs/combos.json     （從同一支影片拆出來的原片組合）
   - docs/llms.txt        （給 AI 的入口索引）
   - docs/AGENT.md        （給 AI 的工作流程）
 
-加新卡：把 Markdown 放到 hooks/、structures/、endings/、styles/ 後重跑這支腳本。
+加新卡：照 templates/card.md 寫好，放到 hooks/、structures/、endings/、styles/ 後重跑這支腳本。
+加原片組合：照 templates/combo.md 寫好，放到 combos/。
+similar、pairs_with、conflicts 只要寫在其中一張卡上，腳本會自動補到另一張。
 不要手改上面這些自動產生的檔。
 
 sample/ 裡的範例卡不會進入正式 cards.json，也不會寫進網站要發布的檔案。
@@ -47,6 +50,34 @@ FOLDER_ORDER = ["hooks", "structures", "endings", "styles"]
 
 VALID_TYPES = {"教人做", "解釋為什麼", "說故事", "分享想法", "整理別人的內容", "通用"}
 VALID_LENGTHS = {"短", "中", "長"}
+VALID_FORMATS = {"解說", "劇情", "音樂影片"}
+VALID_SLOTS = {"開頭", "中段", "結尾"}
+# 證據由強到弱；AI 在適合度相同時照這個順序優先
+EVIDENCE_ORDER = ["有數據", "多支共通", "單支未驗證"]
+# 手法標籤：兩張卡有相同標籤＝做的是同一件事；要加新標籤先加在這裡
+VALID_MECHANISMS = {
+    "好奇缺口": "先讓觀眾知道有答案，但還不給",
+    "結果先行": "先看到結果或事件，再回頭解釋",
+    "反直覺": "推翻觀眾原本相信的事",
+    "預埋兌現": "前面埋下的東西，後面用上",
+    "首尾呼應": "結尾回到開頭，意思改變",
+    "開放迴路": "結束時故意留一個沒關上的問題",
+    "資訊落差": "觀眾知道的比劇中人多",
+    "逐步升級": "一層比一層深或更極端",
+    "重複節奏": "每段用同一個格式，觀眾抓得到規律",
+    "對號入座": "讓觀眾覺得在說自己",
+    "比喻具象": "用日常的東西講抽象的事",
+    "先給證明": "先亮出成果或證據再往下講",
+    "路線預告": "先說這支片會走哪幾段",
+    "降低門檻": "讓觀眾覺得自己做得到",
+    "行動落地": "把內容變成馬上能做的動作",
+    "抬高觀眾": "把觀眾的角色說得有份量",
+    "情緒反轉": "同一場戲裡情緒方向改變",
+    "情緒收束": "用安靜的尾聲把情緒放下來",
+    "畫面持續變化": "每隔幾秒畫面有一個小改變",
+    "降低閱讀負擔": "畫面上的字少而且和旁白同步",
+}
+RELATION_KEYS = ["similar", "pairs_with", "conflicts"]
 
 SECTION_ALIASES = {
     "一句可貼給 AI 的指令": "instruction",
@@ -56,7 +87,21 @@ SECTION_ALIASES = {
     "骨架（順序）": "steps",
     "骨架": "steps",
     "感覺標籤": "feeling_body",
+    "什麼時候用": "use_when",
+    "什麼時候不要用": "avoid_when",
+    "需要的素材": "needs",
+    "節奏": "rhythm",
+    "不屬於骨架（不要照抄）": "not_skeleton",
+    "不屬於骨架": "not_skeleton",
+    "來源": "source",
+    "怎麼排": "how",
 }
+
+
+LIST_KEYS = (
+    "types", "length", "feeling", "formats", "mechanisms", "also_covers",
+    "similar", "pairs_with", "conflicts", "cards",
+)
 
 
 def fail(msg: str) -> None:
@@ -104,7 +149,7 @@ def parse_front_matter(text: str):
         current_key = key
         if val == "" or val == "|" or val == ">":
             data[key] = []
-        elif key in ("types", "length", "feeling") or (val.startswith("[") and val.endswith("]")):
+        elif key in LIST_KEYS or (val.startswith("[") and val.endswith("]")):
             data[key] = parse_scalar_list(val)
         else:
             data[key] = val.strip("'\"")
@@ -197,6 +242,16 @@ def card_from_file(path: Path, folder: str | None, is_sample: bool):
     steps = parse_steps(mapped.get("steps") or "")
     feeling = parse_feeling(fm.get("feeling"), mapped.get("feeling_body") or "")
 
+    def fm_list(key):
+        val = fm.get(key)
+        if isinstance(val, list):
+            return [x for x in val if x]
+        return [x for x in parse_scalar_list(str(val or "")) if x]
+
+    formats = fm_list("formats")
+    mechanisms = fm_list("mechanisms")
+    also_covers = fm_list("also_covers")
+    evidence = str(fm.get("evidence") or "").strip()
     card = {
         "id": str(fm.get("id") or path.stem),
         "name": str(fm.get("name") or path.stem),
@@ -209,10 +264,44 @@ def card_from_file(path: Path, folder: str | None, is_sample: bool):
         "instruction": instruction,
         "rule": rule,
         "steps": steps,
+        "rhythm": first_paragraph(mapped.get("rhythm") or ""),
+        "not_skeleton": first_paragraph(mapped.get("not_skeleton") or ""),
+        "formats": formats,
+        "mechanisms": mechanisms,
+        "use_when": first_paragraph(mapped.get("use_when") or ""),
+        "avoid_when": first_paragraph(mapped.get("avoid_when") or ""),
+        "needs": parse_steps(mapped.get("needs") or ""),
+        "also_covers": also_covers,
+        "similar": fm_list("similar"),
+        "pairs_with": fm_list("pairs_with"),
+        "conflicts": fm_list("conflicts"),
+        "evidence": evidence,
+        "source_url": str(fm.get("source_url") or ""),
+        "source": (mapped.get("source") or "").strip(),
         "file": rel,
         "sample": bool(is_sample),
     }
     warnings = []
+    if not is_sample:
+        bad = [x for x in formats if x not in VALID_FORMATS]
+        if bad or not formats:
+            warnings.append(f"{rel} 的 formats 沒填或有未登記的值：{bad}")
+        bad = [x for x in mechanisms if x not in VALID_MECHANISMS]
+        if bad or not mechanisms:
+            warnings.append(f"{rel} 的 mechanisms 沒填或有未登記的值：{bad}")
+        bad = [x for x in also_covers if x not in VALID_SLOTS]
+        if bad:
+            warnings.append(f"{rel} 的 also_covers 有未登記的值：{bad}")
+        if evidence not in EVIDENCE_ORDER:
+            warnings.append(f"{rel} 的 evidence 要是 {EVIDENCE_ORDER} 其中一個")
+        if evidence == "有數據" and not card["source_url"]:
+            warnings.append(f"{rel} 標了「有數據」但沒有 source_url")
+        if not card["use_when"]:
+            warnings.append(f"{rel} 缺少「什麼時候用」")
+        if not card["avoid_when"]:
+            warnings.append(f"{rel} 缺少「什麼時候不要用」")
+        if not card["needs"]:
+            warnings.append(f"{rel} 缺少「需要的素材」")
     if unknown_t:
         warnings.append(f"{rel} 有未登記的類型標籤：{unknown_t}")
     if unknown_l:
@@ -240,6 +329,65 @@ def collect_official():
     return cards, warnings
 
 
+def link_relations(cards):
+    """把 similar / pairs_with / conflicts 補成雙向，並檢查指到的卡存在。"""
+    warnings = []
+    by_id = {c["id"]: c for c in cards}
+    for key in RELATION_KEYS:
+        for card in cards:
+            for other in list(card[key]):
+                if other == card["id"] or other not in by_id:
+                    warnings.append(f"{card['file']} 的 {key} 指到不存在的卡：{other}")
+                    card[key].remove(other)
+                elif card["id"] not in by_id[other][key]:
+                    by_id[other][key].append(card["id"])
+        for card in cards:
+            card[key] = sorted(set(card[key]))
+    for card in cards:
+        both = set(card["pairs_with"]) & set(card["conflicts"])
+        if both:
+            warnings.append(f"{card['file']} 同時把 {sorted(both)} 標成互補和衝突")
+    return warnings
+
+
+def collect_combos(cards):
+    by_id = {c["id"]: c for c in cards}
+    combos = []
+    warnings = []
+    d = REPO / "combos"
+    if not d.is_dir():
+        return combos, warnings
+    for path in sorted(d.glob("*.md")):
+        fm, body = parse_front_matter(path.read_text(encoding="utf-8"))
+        sections = split_sections(body)
+        rel = f"combos/{path.name}"
+        ids = fm.get("cards") if isinstance(fm.get("cards"), list) else []
+        missing = [i for i in ids if i not in by_id]
+        if missing or len(ids) < 2:
+            warnings.append(f"{rel} 的 cards 少於兩張或指到不存在的卡：{missing}")
+        evidence = str(fm.get("evidence") or "").strip()
+        if evidence not in EVIDENCE_ORDER:
+            warnings.append(f"{rel} 的 evidence 要是 {EVIDENCE_ORDER} 其中一個")
+        combos.append(
+            {
+                "id": str(fm.get("id") or path.stem),
+                "name": str(fm.get("name") or path.stem),
+                "cards": [i for i in ids if i in by_id],
+                "card_names": [by_id[i]["name"] for i in ids if i in by_id],
+                "types": fm.get("types") if isinstance(fm.get("types"), list) else [],
+                "length": fm.get("length") if isinstance(fm.get("length"), list) else [],
+                "formats": fm.get("formats") if isinstance(fm.get("formats"), list) else [],
+                "how": first_paragraph(sections.get("怎麼排") or ""),
+                "use_when": first_paragraph(sections.get("什麼時候用") or ""),
+                "evidence": evidence,
+                "source_url": str(fm.get("source_url") or ""),
+                "source": (sections.get("來源") or "").strip(),
+                "file": rel,
+            }
+        )
+    return combos, warnings
+
+
 def collect_samples():
     cards = []
     warnings = []
@@ -265,17 +413,27 @@ def inventory(cards):
     return groups
 
 
-def render_index(cards):
-    lines = ["# INDEX（自動產生）"]
+def render_index(cards, combos=()):
+    lines = ["# INDEX（自動產生）", "", "## 卡片", ""]
     for card in cards:
         types = ", ".join(card["types"])
         length = ", ".join(card["length"])
         feeling = ", ".join(card["feeling"])
+        formats = ", ".join(card["formats"])
+        mech = ", ".join(card["mechanisms"])
         lines.append(
-            f"- {card['file']} | {card['name']} | 類型 [{types}] | 長短 [{length}] | [{feeling}]"
+            f"- {card['id']} | {card['file']} | {card['name']} | 類型 [{types}] | 長短 [{length}] | "
+            f"形式 [{formats}] | 手法 [{mech}] | 證據 {card['evidence']} | [{feeling}]"
         )
     if len(cards) == 0:
         lines.append("- （還沒有卡）")
+    lines += ["", "## 原片組合", ""]
+    for combo in combos:
+        lines.append(
+            f"- {combo['id']} | {combo['file']} | {' + '.join(combo['cards'])} | {combo['name']} | 證據 {combo['evidence']}"
+        )
+    if not combos:
+        lines.append("- （還沒有組合）")
     lines.append("")
     return "\n".join(lines)
 
@@ -296,7 +454,21 @@ def inventory_lines(cards, heading_level=2):
     return lines
 
 
-def render_llms_txt(cards):
+def combo_lines(combos):
+    lines = ["## 原片組合", ""]
+    if not combos:
+        lines += ["還沒有組合。", ""]
+        return lines
+    lines += ["這些卡在同一支影片裡一起出現過，是庫裡唯一實際被一起用過的搭配。", ""]
+    for combo in combos:
+        lines.append(
+            f"- {combo['id']}：{' + '.join(combo['cards'])}（{combo['name']}；證據：{combo['evidence']}）"
+        )
+    lines.append("")
+    return lines
+
+
+def render_llms_txt(cards, combos):
     lines = [
         "# Video Library 影片架構庫",
         "",
@@ -306,17 +478,19 @@ def render_llms_txt(cards):
         "",
         "## 給 AI 讀的檔案",
         "",
-        f"- [AGENT.md]({SITE_BASE}/AGENT.md)：工作流程",
-        f"- [cards.json]({SITE_BASE}/cards.json)：全部正式卡片的完整內容（一句指令、系統規則、骨架步驟）",
+        f"- [AGENT.md]({SITE_BASE}/AGENT.md)：工作流程和選卡規則",
+        f"- [cards.json]({SITE_BASE}/cards.json)：全部正式卡片的完整內容，包含適用條件、需要的素材、手法、卡片之間的關係和證據",
+        f"- [combos.json]({SITE_BASE}/combos.json)：從同一支影片拆出來的原片組合",
         "",
         *inventory_lines(cards, heading_level=2),
+        *combo_lines(combos),
         "## 工作流程（摘要）",
         "",
-        f"1. 先讀 {SITE_BASE}/cards.json",
-        "2. 分析使用者貼的想法、文案或腳本（可能是口述轉文字，可能很雜），判斷它是什麼類型、大概多長",
-        "3. 依類型和長短標籤篩選，組出三組「開頭＋中段＋結尾」搭配，每組說明為什麼適合；若某類還沒有卡，要誠實說明，不要編造",
-        "4. 讓使用者選一組",
-        "5. 把選定的卡片內容和使用者的想法交給下一步。輸出格式由使用者決定，不要預設",
+        f"1. 先讀 {SITE_BASE}/cards.json 和 {SITE_BASE}/combos.json",
+        "2. 分析使用者貼的想法、文案或腳本，判斷類型、長短、形式，以及他手上有哪些素材",
+        "3. 用類型、長短、形式篩卡，再用「什麼時候不要用」和「需要的素材」刪掉不適合的",
+        "4. 組出三組搭配：先看有沒有適合的原片組合，再照卡片關係自己組；每組說明為什麼適合、證據多強",
+        "5. 讓使用者選一組，再把選定卡片的完整內容和使用者的想法交給下一步。輸出格式由使用者決定",
         "",
         "只能判斷骨架適不適合，不得保證流量或成效。",
         "",
@@ -324,7 +498,8 @@ def render_llms_txt(cards):
     return "\n".join(lines)
 
 
-def render_agent_md(cards):
+def render_agent_md(cards, combos):
+    mech_lines = [f"- {name}：{desc}" for name, desc in VALID_MECHANISMS.items()]
     lines = [
         "# 影片架構庫：給 AI 的工作流程",
         "",
@@ -334,33 +509,75 @@ def render_agent_md(cards):
         "",
         "## 你要讀的資料",
         "",
-        f"先讀這一份完整卡片資料，一次讀完，不要只看書名：",
+        "兩份都要一次讀完，不要只看卡片名稱：",
         "",
-        f"{SITE_BASE}/cards.json",
+        f"- {SITE_BASE}/cards.json",
+        f"- {SITE_BASE}/combos.json",
         "",
-        "每張卡都包含：名稱、位置（開頭／中段骨架／結尾／風格）、類型、長短、感覺標籤、一句指令、系統規則、骨架步驟。",
+        "## 卡片欄位怎麼讀",
+        "",
+        "用來篩選：",
+        "",
+        "- position：這張卡放在哪裡（開頭、中段、結尾、風格）",
+        "- types：內容類型（教人做、解釋為什麼、說故事、分享想法、整理別人的內容、通用）",
+        "- length：短（90 秒內）、中（1–5 分鐘）、長（5 分鐘以上）",
+        "- formats：解說（口播或圖解，有人在講）、劇情（有角色演出的故事）、音樂影片",
+        "- use_when／avoid_when：什麼時候用、什麼時候不要用",
+        "- needs：使用者手上必須有的素材。缺任何一項，這張卡就寫不出來",
+        "",
+        "用來比較和搭配：",
+        "",
+        "- mechanisms：這張卡靠什麼手法留住觀眾。兩張卡標籤相同，代表做的是同一件事",
+        "- similar：手法相同、放在同一個位置的卡。同一組搭配裡只選一張，但很適合放進不同組讓使用者比較",
+        "- pairs_with：互補的卡，放在一起會互相加強",
+        "- conflicts：不能放在同一支片的卡",
+        "- also_covers：這張卡自己已經包了哪些位置。例如中段卡標了「開頭」，就不要再另外選開頭卡",
+        "",
+        "用來判斷可信度：",
+        "",
+        "- evidence：有數據（有來源連結，表現高於該頻道平常水準）、多支共通（多支影片都這樣做，沒有留連結）、單支未驗證（只從一支影片拆出來，沒有數據）",
+        "- source：來源說明，以及收錄時改過什麼",
+        "",
+        "寫腳本時要用的內容：instruction（一句指令）、rule（系統規則）、steps（骨架步驟）、rhythm（節奏）、not_skeleton（原片裡不屬於骨架、不要照抄的東西）。",
+        "",
+        "## 手法標籤",
+        "",
+        *mech_lines,
         "",
         *inventory_lines(cards, heading_level=2),
+        *combo_lines(combos),
         "## 工作流程",
         "",
-        "請按下面五步做，不要跳過，也不要自行增加輸出格式的預設。",
+        "請按下面六步做，不要跳過，也不要自行增加輸出格式的預設。",
         "",
-        f"① 先讀 {SITE_BASE}/cards.json。",
+        "① 讀完 cards.json 和 combos.json。",
         "",
-        "② 分析使用者貼上來的想法、文案或腳本。這份文字可能是口述轉成的，可能很雜、沒有整理。先判斷它大概是什麼類型（教人做、解釋為什麼、說故事、分享想法、整理別人的內容），以及大概有多長（短：90 秒內；中：1–5 分鐘；長：5 分鐘以上）。不確定時，把你的判斷講明白，讓使用者改正。",
+        "② 分析使用者貼上來的想法、文案或腳本。這份文字可能是口述轉成的，可能很雜。判斷四件事：類型、長短、形式，以及他手上有哪些素材（故事、成果、數據、比喻、對照）。不確定時把你的判斷講明白，讓使用者改正。",
         "",
-        "③ 依類型和長短標籤，從庫裡篩出適合的卡。組出三組「開頭＋中段＋結尾」的搭配，每組用白話說明為什麼適合這次的想法。",
+        "③ 篩卡。先用 types、length、formats 篩；再讀每張候選卡的 avoid_when，符合就刪掉；再對 needs，使用者缺的素材如果是他補得出來的，問他有沒有，補不出來就刪掉這張卡。",
         "",
-        "若某一類（例如開頭或結尾）還沒有卡，要直接說「這個庫目前還沒有這類卡」，不要編造庫裡不存在的骨架，也不要假裝已經搭配完整。可以就現有的卡給出不完整的組合，並標出缺的是哪一部分。風格卡是選用的，不是三組搭配的必要條件。",
+        "④ 組三組搭配，每組是「開頭＋中段＋結尾」，風格卡選用。規則如下：",
         "",
-        "④ 讓使用者選一組。等他選定後再往下做。",
+        "- 先看 combos.json 有沒有適合的原片組合，有就優先當其中一組，並說明它來自同一支影片",
+        "- 自己組的時候，優先選彼此在 pairs_with 裡的卡",
+        "- 同一組裡不放兩張互為 similar 的卡，也不放互為 conflicts 的卡",
+        "- 中段卡的 also_covers 如果包含開頭或結尾，那個位置就不再另外選卡，或只選它 pairs_with 裡的卡來加強",
+        "- 中段可以放兩張：一張當主線，一張用在段落裡面。要說清楚誰是主線",
+        "- 三組之間要有真的差別：手法不同（看 mechanisms），而不是同一招換個名字。互為 similar 的卡分到不同組，正好讓使用者比較",
+        "- 適合度相同時，證據強的排前面：有數據、多支共通、單支未驗證",
         "",
-        "⑤ 把選定的卡片完整內容（一句指令、系統規則、骨架步驟）和使用者原本的想法，一起交給下一步。輸出格式由使用者自己決定，不要在這裡預設。",
+        "每組用白話說明：為什麼適合這次的想法、用到哪些素材、主要靠什麼手法、證據多強。",
+        "",
+        "若某一類還沒有適合的卡，直接說「這個庫目前還沒有這類卡」，不要編造，也不要硬塞不適合的卡。可以給不完整的組合，並標出缺的是哪一部分。",
+        "",
+        "⑤ 讓使用者選一組。等他選定後再往下做。",
+        "",
+        "⑥ 把選定卡片的 instruction、rule、steps、rhythm、not_skeleton 和使用者原本的想法，一起交給下一步。輸出格式由使用者自己決定。",
         "",
         "## 請遵守",
         "",
-        "- 只能判斷這副骨架適不適合這次的想法，不得保證流量、觀看數或成效。",
-        "- 不要編造本庫沒有的卡片。",
+        "- 只能判斷這副骨架適不適合這次的想法，不得保證流量、觀看數或成效。「有數據」指的是來源影片整支的表現，不代表一定是結構造成的。",
+        "- 不要編造本庫沒有的卡片或組合。",
         "- 不要把題材點子寫進這個庫。",
         "- 不要替使用者決定輸出格式。",
         "",
@@ -393,11 +610,18 @@ def main():
         action="store_true",
         help="本機預覽用：另寫 docs/sample-cards.json（不要提交，也不會當作網站正式內容）",
     )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="正式卡或組合有任何警告就回傳失敗（加卡後檢查用）",
+    )
     args = parser.parse_args()
 
     official, warns1 = collect_official()
     samples, warns2 = collect_samples()
-    for w in warns1 + warns2:
+    warns3 = link_relations(official)
+    combos, warns4 = collect_combos(official)
+    for w in warns1 + warns2 + warns3 + warns4:
         fail(w)
 
     if any(c.get("sample") or str(c.get("file", "")).startswith("sample/") for c in official):
@@ -405,10 +629,11 @@ def main():
         return 1
 
     payload = official_payload(official)
-    (REPO / "INDEX.md").write_text(render_index(official), encoding="utf-8")
+    (REPO / "INDEX.md").write_text(render_index(official, combos), encoding="utf-8")
     write_json(REPO / "docs" / "cards.json", payload)
-    (REPO / "docs" / "llms.txt").write_text(render_llms_txt(official), encoding="utf-8")
-    (REPO / "docs" / "AGENT.md").write_text(render_agent_md(official), encoding="utf-8")
+    write_json(REPO / "docs" / "combos.json", combos)
+    (REPO / "docs" / "llms.txt").write_text(render_llms_txt(official, combos), encoding="utf-8")
+    (REPO / "docs" / "AGENT.md").write_text(render_agent_md(official, combos), encoding="utf-8")
 
     sample_path = REPO / "docs" / "sample-cards.json"
     if args.sample_json:
@@ -418,7 +643,9 @@ def main():
         sample_path.unlink()
         print("已移除 docs/sample-cards.json，避免進入網站正式內容")
 
-    print(f"正式卡 {len(official)} 張 → INDEX.md、docs/cards.json、docs/llms.txt、docs/AGENT.md")
+    print(f"正式卡 {len(official)} 張、原片組合 {len(combos)} 組 → INDEX.md、docs/cards.json、docs/combos.json、docs/llms.txt、docs/AGENT.md")
+    if args.strict and (warns1 + warns3 + warns4):
+        return 1
     return 0
 
 
