@@ -77,6 +77,8 @@ VALID_MECHANISMS = {
     "畫面持續變化": "每隔幾秒畫面有一個小改變",
     "降低閱讀負擔": "畫面上的字少而且和旁白同步",
 }
+# 原片沒有留下來、補不了時間軸的舊組合；新組合一律要有時間軸，不要加進這裡
+NO_TIMELINE_COMBOS = {"C02", "C03", "C04"}
 RELATION_KEYS = ["similar", "pairs_with", "conflicts"]
 
 SECTION_ALIASES = {
@@ -350,6 +352,68 @@ def link_relations(cards):
     return warnings
 
 
+def to_seconds(text: str) -> int:
+    total = 0
+    for part in text.split(":"):
+        total = total * 60 + int(part)
+    return total
+
+
+def parse_timeline(text: str, duration: str, card_ids, rel: str):
+    """讀「原片時間軸」的表格，檢查時間相接、占比正確、每張卡都有出現。"""
+    rows = []
+    throughout = []
+    warnings = []
+    clock = r"\d+(?::\d{2}){1,2}"
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("貫穿全片："):
+            throughout = re.findall(r"[HSEY]\d{2}", line)
+            continue
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if cells[0] == "時間" or not cells[0].strip("-: "):
+            continue
+        m = re.fullmatch(rf"({clock})\s*[–-]\s*({clock})", cells[0])
+        if len(cells) != 4 or not m or not re.fullmatch(r"\d+%", cells[1]) or not cells[3]:
+            warnings.append(f"{rel} 的時間軸有一列格式不對：{line}")
+            continue
+        rows.append(
+            {
+                "start": m.group(1),
+                "end": m.group(2),
+                "percent": int(cells[1][:-1]),
+                "cards": re.findall(r"[HSEY]\d{2}", cells[2]),
+                "what": cells[3],
+            }
+        )
+    if not rows:
+        warnings.append(f"{rel} 缺少「原片時間軸」")
+        return rows, throughout, warnings
+    if not re.fullmatch(clock, duration):
+        warnings.append(f"{rel} 缺少 duration（片長，例如 1:30）")
+        return rows, throughout, warnings
+    total = to_seconds(duration)
+    expected = 0
+    for row in rows:
+        start, end = to_seconds(row["start"]), to_seconds(row["end"])
+        if start != expected or end <= start:
+            warnings.append(f"{rel} 的時間軸在 {row['start']} 沒有和前一段相接")
+        if total and abs((end - start) / total * 100 - row["percent"]) > 1:
+            warnings.append(f"{rel} 的時間軸 {row['start']} 那段占比不對")
+        expected = end
+    if expected != total:
+        warnings.append(f"{rel} 的時間軸沒有剛好到片尾 {duration}")
+    order = []
+    for cid in [c for row in rows for c in row["cards"]] + throughout:
+        if cid not in order:
+            order.append(cid)
+    if order != list(card_ids):
+        warnings.append(f"{rel} 的 cards 和時間軸的卡或出現順序不一致：時間軸是 {order}")
+    return rows, throughout, warnings
+
+
 def collect_combos(cards):
     by_id = {c["id"]: c for c in cards}
     combos = []
@@ -368,9 +432,15 @@ def collect_combos(cards):
         evidence = str(fm.get("evidence") or "").strip()
         if evidence not in EVIDENCE_ORDER:
             warnings.append(f"{rel} 的 evidence 要是 {EVIDENCE_ORDER} 其中一個")
+        combo_id = str(fm.get("id") or path.stem)
+        duration = str(fm.get("duration") or "")
+        timeline, throughout = [], []
+        if combo_id not in NO_TIMELINE_COMBOS:
+            timeline, throughout, warns = parse_timeline(sections.get("原片時間軸") or "", duration, ids, rel)
+            warnings.extend(warns)
         combos.append(
             {
-                "id": str(fm.get("id") or path.stem),
+                "id": combo_id,
                 "name": str(fm.get("name") or path.stem),
                 "cards": [i for i in ids if i in by_id],
                 "card_names": [by_id[i]["name"] for i in ids if i in by_id],
@@ -378,6 +448,9 @@ def collect_combos(cards):
                 "length": fm.get("length") if isinstance(fm.get("length"), list) else [],
                 "formats": fm.get("formats") if isinstance(fm.get("formats"), list) else [],
                 "how": first_paragraph(sections.get("怎麼排") or ""),
+                "duration": duration,
+                "timeline": timeline,
+                "throughout": throughout,
                 "use_when": first_paragraph(sections.get("什麼時候用") or ""),
                 "evidence": evidence,
                 "source_url": str(fm.get("source_url") or ""),
@@ -538,6 +611,13 @@ def render_agent_md(cards, combos):
         "- evidence：有數據（有來源連結，表現高於該頻道平常水準）、多支共通（多支影片都這樣做，沒有留連結）、單支未驗證（只從一支影片拆出來，沒有數據）",
         "- source：來源說明，以及收錄時改過什麼",
         "",
+        "combos.json 另外有原片的完整結構：",
+        "",
+        "- duration：原片片長",
+        "- timeline：原片從頭到尾每一段的起訖時間、占比（percent）、用到的卡和在做什麼。cards 是空的，代表那段沒有對應的卡，照 what 的說明寫",
+        "- throughout：貫穿全片的風格卡",
+        "- timeline 是空的，代表原片沒有留下來，只能參考 how 的排法",
+        "",
         "寫腳本時要用的內容：instruction（一句指令）、rule（系統規則）、steps（骨架步驟）、rhythm（節奏）、not_skeleton（原片裡不屬於骨架、不要照抄的東西）。",
         "",
         "## 手法標籤",
@@ -572,7 +652,7 @@ def render_agent_md(cards, combos):
         "",
         "⑤ 讓使用者選一組。等他選定後再往下做。",
         "",
-        "⑥ 把選定卡片的 instruction、rule、steps、rhythm、not_skeleton 和使用者原本的想法，一起交給下一步。輸出格式由使用者自己決定。",
+        "⑥ 把選定卡片的 instruction、rule、steps、rhythm、not_skeleton 和使用者原本的想法，一起交給下一步。輸出格式由使用者自己決定。選的是有 timeline 的原片組合時，把 timeline 也一起交出去，段落順序照原片，長度用占比換算成這次的片長，不要照抄秒數。",
         "",
         "## 請遵守",
         "",
